@@ -111,7 +111,12 @@ def test_session_models_register_expected_postgresql_metadata(test_engine):
         and constraint.name == "ck_refresh_tokens_expires_within_session"
         for constraint in tokens.constraints
     )
-    assert tokens.c.token_hash.unique
+    assert any(
+        isinstance(constraint, UniqueConstraint)
+        and tuple(column.name for column in constraint.columns) == ("token_hash",)
+        and constraint.name == "uq_refresh_tokens_token_hash"
+        for constraint in tokens.constraints
+    )
     assert any(
         isinstance(constraint, UniqueConstraint)
         and tuple(column.name for column in constraint.columns)

@@ -35,6 +35,10 @@ class RefreshToken(Base):
             "generation",
             name="uq_refresh_tokens_session_generation",
         ),
+        UniqueConstraint(
+            "token_hash",
+            name="uq_refresh_tokens_token_hash",
+        ),
         CheckConstraint(
             "octet_length(token_hash) = 32",
             name="ck_refresh_tokens_sha256_hash_length",
@@ -76,7 +80,6 @@ class RefreshToken(Base):
     token_hash: Mapped[bytes] = mapped_column(
         LargeBinary,
         nullable=False,
-        unique=True,
     )
     generation: Mapped[int] = mapped_column(Integer, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
