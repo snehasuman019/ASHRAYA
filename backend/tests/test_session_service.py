@@ -384,3 +384,118 @@ def test_session_and_refresh_tables_exist_after_test_migration(test_engine):
     tables = set(inspect(test_engine).get_table_names())
     assert "user_sessions" in tables
     assert "refresh_tokens" in tables
+
+
+def test_revoke_user_session_revokes_only_the_owned_session(test_engine):
+    from app.models.user_session import UserSession
+    from app.services.session_service import (
+        create_user_session,
+        revoke_user_session,
+    )
+
+    with Session(test_engine) as db:
+        user_id = _create_user(db)
+        first_session, _first_token = create_user_session(db, user_id)
+        second_session, _second_token = create_user_session(db, user_id)
+        first_id = first_session.id
+        second_id = second_session.id
+
+        revoke_user_session(db, user_id, first_id)
+
+        persisted_first = db.get(UserSession, first_id)
+        persisted_second = db.get(UserSession, second_id)
+        assert persisted_first.revoked_at is not None
+        assert persisted_first.revocation_reason == "logout"
+        assert persisted_second.revoked_at is None
+
+
+def test_revoke_user_session_does_not_revoke_another_users_session(test_engine):
+    from app.models.user_session import UserSession
+    from app.services.session_service import (
+        create_user_session,
+        revoke_user_session,
+    )
+
+    with Session(test_engine) as db:
+        first_user_id = _create_user(db)
+        second_user_id = _create_user(db)
+        first_session, _first_token = create_user_session(db, first_user_id)
+        second_session, _second_token = create_user_session(db, second_user_id)
+
+        revoke_user_session(db, first_user_id, second_session.id)
+
+        assert db.get(UserSession, first_session.id).revoked_at is None
+        assert db.get(UserSession, second_session.id).revoked_at is None
+
+
+def test_revoke_all_user_sessions_revokes_only_active_sessions_of_user(test_engine):
+    from app.models.user_session import UserSession
+    from app.services.session_service import (
+        create_user_session,
+        revoke_all_user_sessions,
+    )
+
+    with Session(test_engine) as db:
+        user_id = _create_user(db)
+        other_user_id = _create_user(db)
+        sessions = [create_user_session(db, user_id)[0] for _ in range(3)]
+        other_session, _other_token = create_user_session(db, other_user_id)
+        already_revoked_id = sessions[0].id
+        sessions[0].revoked_at = datetime.now(timezone.utc)
+        sessions[0].revocation_reason = "logout"
+        db.commit()
+
+        revoke_all_user_sessions(db, user_id)
+
+        assert all(
+            db.get(UserSession, session.id).revocation_reason
+            in {"logout", "logout_all"}
+            for session in sessions
+        )
+        assert db.get(UserSession, already_revoked_id).revocation_reason == "logout"
+        assert db.get(UserSession, other_session.id).revoked_at is None
+
+
+def test_refresh_and_logout_all_concurrency_has_no_deadlock(test_engine):
+    from app.models.user_session import UserSession
+    from app.services.session_service import (
+        SessionAuthenticationError,
+        revoke_all_user_sessions,
+        rotate_refresh_token,
+    )
+
+    with Session(test_engine) as setup_db:
+        user_session, raw_token = _create_session(setup_db)
+        user_id = user_session.user_id
+        session_id = user_session.id
+
+    barrier = Barrier(2)
+
+    def rotate() -> str:
+        with Session(test_engine) as worker_db:
+            barrier.wait(timeout=10)
+            try:
+                rotate_refresh_token(worker_db, raw_token)
+                return "rotated"
+            except SessionAuthenticationError:
+                return "rejected"
+
+    def logout_all() -> str:
+        with Session(test_engine) as worker_db:
+            barrier.wait(timeout=10)
+            revoke_all_user_sessions(worker_db, user_id)
+            return "logged_out"
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        refresh_future = executor.submit(rotate)
+        logout_future = executor.submit(logout_all)
+        refresh_outcome = refresh_future.result(timeout=30)
+        logout_outcome = logout_future.result(timeout=30)
+
+    assert refresh_outcome in {"rotated", "rejected"}
+    assert logout_outcome == "logged_out"
+    with Session(test_engine) as verify_db:
+        persisted_session = verify_db.get(UserSession, session_id)
+        assert persisted_session.revoked_at is not None
+        assert persisted_session.revocation_reason == "logout_all"
+        assert _count_session_tokens(verify_db, session_id) in {1, 2}

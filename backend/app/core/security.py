@@ -1,4 +1,8 @@
+import base64
+import hashlib
+import hmac
 from datetime import datetime, timedelta, timezone
+import uuid
 
 import jwt
 from argon2 import PasswordHasher
@@ -7,6 +11,7 @@ from jwt.exceptions import InvalidTokenError
 
 from app.config import (
     ACCESS_TOKEN_EXPIRE_MINUTES,
+    CSRF_SIGNING_KEY,
     JWT_ALGORITHM,
     JWT_AUDIENCE,
     JWT_ISSUER,
@@ -43,6 +48,7 @@ def needs_rehash(hashed_password: str) -> bool:
 # JWT access token generation
 def create_access_token(
     subject: str,
+    sid: uuid.UUID | str,
     expires_delta: timedelta | None = None,
 ) -> str:
     now = datetime.now(timezone.utc)
@@ -59,8 +65,14 @@ def create_access_token(
 
     expire = now + expires_delta
 
+    try:
+        session_id = str(uuid.UUID(str(sid)))
+    except (ValueError, TypeError, AttributeError):
+        raise ValueError("Access-token session ID must be a valid UUID.") from None
+
     payload = {
         "sub": subject,
+        "sid": session_id,
         "iat": now,
         "exp": expire,
         "type": "access",
@@ -85,7 +97,7 @@ def decode_access_token(token: str) -> dict | None:
             issuer=JWT_ISSUER,
             audience=JWT_AUDIENCE,
             options={
-                "require": ["sub", "exp", "iat", "type", "iss", "aud"],
+                "require": ["sub", "sid", "exp", "iat", "type", "iss", "aud"],
             },
         )
 
@@ -95,7 +107,47 @@ def decode_access_token(token: str) -> dict | None:
         if not isinstance(payload.get("sub"), str) or not payload["sub"].strip():
             return None
 
+        if not isinstance(payload.get("sid"), str):
+            return None
+        try:
+            uuid.UUID(payload["sid"])
+        except (ValueError, TypeError, AttributeError):
+            return None
+
         return payload
 
     except InvalidTokenError:
         return None
+
+
+def create_refresh_csrf_token(raw_refresh_token: str) -> str:
+    """Create a purpose-bound CSRF proof for one HttpOnly refresh cookie."""
+    if not isinstance(raw_refresh_token, str) or not raw_refresh_token:
+        raise ValueError("A refresh-cookie value is required.")
+    try:
+        refresh_bytes = raw_refresh_token.encode("ascii")
+    except UnicodeEncodeError:
+        raise ValueError("Refresh-cookie value must be ASCII.") from None
+
+    digest = hmac.new(
+        CSRF_SIGNING_KEY,
+        b"ASHRAYA:refresh-cookie-csrf:v1\x00" + refresh_bytes,
+        hashlib.sha256,
+    ).digest()
+    return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+
+
+def verify_refresh_csrf_token(
+    raw_refresh_token: str,
+    supplied_csrf_token: str | None,
+) -> bool:
+    if not isinstance(supplied_csrf_token, str) or len(supplied_csrf_token) > 128:
+        return False
+    try:
+        expected = create_refresh_csrf_token(raw_refresh_token)
+        supplied_bytes = supplied_csrf_token.encode("ascii")
+    except ValueError:
+        return False
+    except UnicodeEncodeError:
+        return False
+    return hmac.compare_digest(expected.encode("ascii"), supplied_bytes)

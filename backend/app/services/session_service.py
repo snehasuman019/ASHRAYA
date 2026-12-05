@@ -182,3 +182,51 @@ def rotate_refresh_token(
 
     committed_session = _commit_preserving_session_id(db, user_session)
     return committed_session, next_raw_token
+
+
+def revoke_user_session(
+    db: Session,
+    user_id: uuid.UUID,
+    session_id: uuid.UUID,
+) -> None:
+    """Revoke one owned session without acquiring refresh-token locks."""
+    user_session = db.scalar(
+        select(UserSession)
+        .where(
+            UserSession.id == session_id,
+            UserSession.user_id == user_id,
+        )
+        .with_for_update()
+    )
+    if user_session is None:
+        db.rollback()
+        return
+
+    if user_session.revoked_at is None:
+        user_session.revoked_at = datetime.now(timezone.utc)
+        user_session.revocation_reason = "logout"
+        db.add(user_session)
+    db.commit()
+
+
+def revoke_all_user_sessions(db: Session, user_id: uuid.UUID) -> None:
+    """Revoke every active session in stable ID order, without token locks."""
+    now = datetime.now(timezone.utc)
+    user_sessions = list(
+        db.scalars(
+            select(UserSession)
+            .where(
+                UserSession.user_id == user_id,
+                UserSession.revoked_at.is_(None),
+                UserSession.expires_at > now,
+            )
+            .order_by(UserSession.id)
+            .with_for_update()
+        ).all()
+    )
+    for user_session in user_sessions:
+        user_session.revoked_at = now
+        user_session.revocation_reason = "logout_all"
+    if user_sessions:
+        db.add_all(user_sessions)
+    db.commit()

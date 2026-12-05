@@ -17,6 +17,7 @@ def _register(client, email="roommate@example.com", password="Correct-Horse-42!"
 def _insert_inactive_user(connection, email="inactive@example.com"):
     from app.core.security import hash_password
     from app.models.user import User
+    from app.services.session_service import create_user_session
 
     with Session(
         bind=connection,
@@ -25,11 +26,14 @@ def _insert_inactive_user(connection, email="inactive@example.com"):
         user = User(
             email=email,
             hashed_password=hash_password("Correct-Horse-42!"),
-            is_active=False,
+            is_active=True,
         )
         session.add(user)
         session.flush()
         user_id = user.id
+        session.commit()
+        create_user_session(session, user_id)
+        user.is_active = False
         session.commit()
         return user_id
 
@@ -40,6 +44,7 @@ def _signed_access_token(**overrides):
     now = datetime.now(timezone.utc)
     payload = {
         "sub": "11111111-1111-4111-8111-111111111111",
+        "sid": "22222222-2222-4222-8222-222222222222",
         "iat": now,
         "exp": now + timedelta(minutes=5),
         "type": "access",
@@ -154,9 +159,14 @@ def test_expired_jwt_is_rejected(api_client):
 
 def test_inactive_user_is_rejected(api_client, db_connection):
     from app.core.security import create_access_token
+    from app.models.user_session import UserSession
+    from sqlalchemy import select
 
     user_id = _insert_inactive_user(db_connection)
-    token = create_access_token(subject=str(user_id))
+    session_id = db_connection.scalar(
+        select(UserSession.id).where(UserSession.user_id == user_id)
+    )
+    token = create_access_token(subject=str(user_id), sid=session_id)
 
     response = api_client.get(
         "/api/v1/users/me",
@@ -210,6 +220,7 @@ def test_access_token_contains_and_decodes_required_claims(api_client):
     payload = decode_access_token(response.json()["access_token"])
     assert payload is not None
     assert payload["sub"]
+    assert payload["sid"]
     assert payload["exp"]
     assert payload["iat"]
     assert payload["type"] == "access"
@@ -217,7 +228,7 @@ def test_access_token_contains_and_decodes_required_claims(api_client):
     assert payload["aud"] == JWT_AUDIENCE
 
 
-@pytest.mark.parametrize("claim", ["sub", "exp", "iat", "type", "iss", "aud"])
+@pytest.mark.parametrize("claim", ["sub", "sid", "exp", "iat", "type", "iss", "aud"])
 def test_access_token_rejects_missing_required_claim(api_client, claim):
     from app.core.security import decode_access_token
 
@@ -299,6 +310,7 @@ def test_access_token_rejects_excessive_custom_lifetime():
     with pytest.raises(ValueError):
         create_access_token(
             "11111111-1111-4111-8111-111111111111",
+            sid="22222222-2222-4222-8222-222222222222",
             expires_delta=timedelta(minutes=MAX_ACCESS_TOKEN_EXPIRE_MINUTES + 1),
         )
 
@@ -308,6 +320,7 @@ def test_access_token_accepts_shorter_custom_lifetime():
 
     token = create_access_token(
         "11111111-1111-4111-8111-111111111111",
+        sid="22222222-2222-4222-8222-222222222222",
         expires_delta=timedelta(minutes=5),
     )
 

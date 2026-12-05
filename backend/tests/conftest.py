@@ -81,6 +81,10 @@ def test_engine():
                 "ACCESS_TOKEN_EXPIRE_MINUTES": "30",
                 "SESSION_ABSOLUTE_LIFETIME_DAYS": "30",
                 "REFRESH_TOKEN_LIFETIME_DAYS": "30",
+                "APP_ENV": "test",
+                "CORS_ALLOWED_ORIGINS": "http://localhost:5173",
+                "REFRESH_COOKIE_SECURE": "false",
+                "REFRESH_COOKIE_SAMESITE": "lax",
             }
         )
 
@@ -152,7 +156,10 @@ def api_client(fastapi_app, db_connection):
 
     fastapi_app.dependency_overrides[get_db] = override_get_db
     try:
-        with TestClient(fastapi_app) as client:
+        with TestClient(
+            fastapi_app,
+            headers={"Origin": "http://localhost:5173"},
+        ) as client:
             yield client
     finally:
         fastapi_app.dependency_overrides.clear()
