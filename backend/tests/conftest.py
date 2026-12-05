@@ -79,6 +79,8 @@ def test_engine():
                 "JWT_SECRET_KEY": secrets.token_urlsafe(48),
                 "JWT_ALGORITHM": "HS256",
                 "ACCESS_TOKEN_EXPIRE_MINUTES": "30",
+                "SESSION_ABSOLUTE_LIFETIME_DAYS": "30",
+                "REFRESH_TOKEN_LIFETIME_DAYS": "30",
             }
         )
 

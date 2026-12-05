@@ -21,6 +21,7 @@ JWT_ALGORITHM = os.getenv("JWT_ALGORITHM", "HS256").strip()
 JWT_ISSUER = os.getenv("JWT_ISSUER", "ashraya-api").strip()
 JWT_AUDIENCE = os.getenv("JWT_AUDIENCE", "ashraya-client").strip()
 MAX_ACCESS_TOKEN_EXPIRE_MINUTES = 24 * 60
+MAX_SESSION_ABSOLUTE_LIFETIME_DAYS = 30
 
 
 def validate_jwt_configuration(
@@ -74,11 +75,40 @@ def validate_jwt_configuration(
         raise RuntimeError("JWT_ISSUER and JWT_AUDIENCE must be configured.")
 
 
+def validate_session_lifetime_configuration(
+    session_lifetime_days: int,
+    refresh_token_lifetime_days: int,
+) -> None:
+    """Ensure refresh-token lifetime cannot exceed absolute session lifetime."""
+    if not 1 <= session_lifetime_days <= MAX_SESSION_ABSOLUTE_LIFETIME_DAYS:
+        raise RuntimeError(
+            "SESSION_ABSOLUTE_LIFETIME_DAYS must be between 1 and "
+            f"{MAX_SESSION_ABSOLUTE_LIFETIME_DAYS}."
+        )
+
+    if not 1 <= refresh_token_lifetime_days <= session_lifetime_days:
+        raise RuntimeError(
+            "REFRESH_TOKEN_LIFETIME_DAYS must be positive and no greater than "
+            "SESSION_ABSOLUTE_LIFETIME_DAYS."
+        )
+
+
 _raw_access_token_expiration = os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "30")
 try:
     ACCESS_TOKEN_EXPIRE_MINUTES = int(_raw_access_token_expiration)
 except (TypeError, ValueError):
     raise RuntimeError("ACCESS_TOKEN_EXPIRE_MINUTES must be an integer.") from None
+
+_raw_session_lifetime = os.getenv("SESSION_ABSOLUTE_LIFETIME_DAYS", "30")
+_raw_refresh_token_lifetime = os.getenv(
+    "REFRESH_TOKEN_LIFETIME_DAYS",
+    _raw_session_lifetime,
+)
+try:
+    SESSION_ABSOLUTE_LIFETIME_DAYS = int(_raw_session_lifetime)
+    REFRESH_TOKEN_LIFETIME_DAYS = int(_raw_refresh_token_lifetime)
+except (TypeError, ValueError):
+    raise RuntimeError("Session and refresh-token lifetimes must be integers.") from None
 
 if not all([POSTGRES_DB, POSTGRES_USER, POSTGRES_PASSWORD]):
     raise RuntimeError(
@@ -91,4 +121,8 @@ validate_jwt_configuration(
     ACCESS_TOKEN_EXPIRE_MINUTES,
     JWT_ISSUER,
     JWT_AUDIENCE,
+)
+validate_session_lifetime_configuration(
+    SESSION_ABSOLUTE_LIFETIME_DAYS,
+    REFRESH_TOKEN_LIFETIME_DAYS,
 )
