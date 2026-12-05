@@ -8,7 +8,10 @@ from jwt.exceptions import InvalidTokenError
 from app.config import (
     ACCESS_TOKEN_EXPIRE_MINUTES,
     JWT_ALGORITHM,
+    JWT_AUDIENCE,
+    JWT_ISSUER,
     JWT_SECRET_KEY,
+    MAX_ACCESS_TOKEN_EXPIRE_MINUTES,
 )
 
 
@@ -49,6 +52,11 @@ def create_access_token(
             minutes=ACCESS_TOKEN_EXPIRE_MINUTES
         )
 
+    if expires_delta <= timedelta(0):
+        raise ValueError("Access-token lifetime must be positive.")
+    if expires_delta > timedelta(minutes=MAX_ACCESS_TOKEN_EXPIRE_MINUTES):
+        raise ValueError("Access-token lifetime exceeds the configured maximum.")
+
     expire = now + expires_delta
 
     payload = {
@@ -56,6 +64,8 @@ def create_access_token(
         "iat": now,
         "exp": expire,
         "type": "access",
+        "iss": JWT_ISSUER,
+        "aud": JWT_AUDIENCE,
     }
 
     return jwt.encode(
@@ -72,12 +82,17 @@ def decode_access_token(token: str) -> dict | None:
             token,
             JWT_SECRET_KEY,
             algorithms=[JWT_ALGORITHM],
+            issuer=JWT_ISSUER,
+            audience=JWT_AUDIENCE,
+            options={
+                "require": ["sub", "exp", "iat", "type", "iss", "aud"],
+            },
         )
 
-        if payload.get("type") != "access":
+        if not isinstance(payload, dict) or payload.get("type") != "access":
             return None
 
-        if not payload.get("sub"):
+        if not isinstance(payload.get("sub"), str) or not payload["sub"].strip():
             return None
 
         return payload

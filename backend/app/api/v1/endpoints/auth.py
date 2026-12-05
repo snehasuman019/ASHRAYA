@@ -7,6 +7,7 @@ from app.config import ACCESS_TOKEN_EXPIRE_MINUTES
 from app.core.security import (
     create_access_token,
     hash_password,
+    needs_rehash,
     verify_password,
 )
 from app.database import get_db
@@ -88,6 +89,12 @@ def login_user(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="This account is inactive.",
         )
+
+    if needs_rehash(user.hashed_password):
+        user.hashed_password = hash_password(user_data.password)
+        db.add(user)
+        db.commit()
+        db.refresh(user)
 
     access_token = create_access_token(
         subject=str(user.id)
