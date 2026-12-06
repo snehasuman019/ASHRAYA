@@ -17,6 +17,7 @@ type AuthContextValue = ReturnType<typeof authSessionManager.getSnapshot> & {
   logoutCurrentSession: typeof authSessionManager.logoutCurrentSession
   logoutAllSessions: typeof authSessionManager.logoutAllSessions
   retryRestore: typeof authSessionManager.retryRestore
+  revalidateSession: typeof authSessionManager.revalidateSession
   revalidateAfterUncertainLogout: typeof authSessionManager.revalidateAfterUncertainLogout
   continueToSignIn: typeof authSessionManager.continueToSignIn
 }
@@ -50,6 +51,7 @@ export function AuthProvider({
       logoutCurrentSession: manager.logoutCurrentSession.bind(manager),
       logoutAllSessions: manager.logoutAllSessions.bind(manager),
       retryRestore: manager.retryRestore.bind(manager),
+      revalidateSession: manager.revalidateSession.bind(manager),
       revalidateAfterUncertainLogout: manager.revalidateAfterUncertainLogout.bind(manager),
       continueToSignIn: manager.continueToSignIn.bind(manager),
     }),

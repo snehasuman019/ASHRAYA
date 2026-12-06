@@ -93,6 +93,22 @@ export class AuthSessionManager {
     return this.startRestore(revision)
   }
 
+  revalidateSession(): Promise<AuthSessionSnapshot> {
+    if (this.snapshot.status === 'logout_uncertain') {
+      return this.revalidateAfterUncertainLogout()
+    }
+    if (this.restorePromise) return this.restorePromise
+    if (this.logoutPromise) return Promise.resolve(this.snapshot)
+    const previousAuthenticatedSnapshot =
+      this.snapshot.status === 'authenticated' ? this.snapshot : null
+    const revision = ++this.revision
+    this.writeAccessToken(null)
+    if (!previousAuthenticatedSnapshot) {
+      this.publish({ ...INITIAL_SNAPSHOT })
+    }
+    return this.startRestore(revision, null, previousAuthenticatedSnapshot)
+  }
+
   async login(credentials: Credentials): Promise<void> {
     const revision = ++this.revision
     const tokenResponse = await this.coordinator.withCookieMutationLock(async () => {
@@ -174,11 +190,16 @@ export class AuthSessionManager {
   private startRestore(
     revision: number,
     preserveUncertainLogout: LogoutAction | null = null,
+    previousAuthenticatedSnapshot: AuthSessionSnapshot | null = null,
   ): Promise<AuthSessionSnapshot> {
     if (this.restorePromise) return this.restorePromise
 
     let operation: Promise<AuthSessionSnapshot>
-    operation = this.restoreFromCookie(revision, preserveUncertainLogout)
+    operation = this.restoreFromCookie(
+      revision,
+      preserveUncertainLogout,
+      previousAuthenticatedSnapshot,
+    )
       .finally(() => {
         if (this.restorePromise === operation) this.restorePromise = null
       })
@@ -189,11 +210,12 @@ export class AuthSessionManager {
   private async restoreFromCookie(
     revision: number,
     preserveUncertainLogout: LogoutAction | null,
+    previousAuthenticatedSnapshot: AuthSessionSnapshot | null = null,
   ): Promise<AuthSessionSnapshot> {
     try {
       const tokenResponse = await this.coordinator.withCookieMutationLock(async () => {
         this.ensureCurrent(revision)
-        if (this.snapshot.status === 'authenticated') {
+        if (!previousAuthenticatedSnapshot && this.snapshot.status === 'authenticated') {
           throw new Error('Authentication operation was superseded.')
         }
         const csrfProof = await this.api.bootstrapCsrf()
@@ -209,7 +231,10 @@ export class AuthSessionManager {
         user = await this.api.getCurrentUser()
       } catch (error) {
         this.ensureCurrent(revision)
-        if (this.isAuthenticationFailure(error)) {
+        const shouldRejectSession = previousAuthenticatedSnapshot
+          ? this.isSessionExpirationError(error)
+          : this.isAuthenticationFailure(error)
+        if (shouldRejectSession) {
           this.writeAccessToken(null)
           throw error
         }
@@ -227,7 +252,7 @@ export class AuthSessionManager {
       })
     } catch (error) {
       if (revision !== this.revision) return this.snapshot
-      if (preserveUncertainLogout && !(error instanceof ApiError && error.status === 401)) {
+      if (preserveUncertainLogout && !this.isSessionExpirationError(error)) {
         return this.publish({
           status: 'logout_uncertain',
           user: null,
@@ -236,13 +261,24 @@ export class AuthSessionManager {
           uncertainLogout: preserveUncertainLogout,
         })
       }
+      const isSessionExpired = this.isSessionExpirationError(error)
+      if (previousAuthenticatedSnapshot && !isSessionExpired) {
+        const isForbidden = error instanceof ApiError && error.status === 403
+        return this.publish({
+          ...previousAuthenticatedSnapshot,
+          notice: isForbidden
+            ? 'Session revalidation was rejected by the server. Please try again or sign in again.'
+            : 'We could not recheck your session right now. Check your connection and try again.',
+        })
+      }
       this.writeAccessToken(null)
-      const expectedMissingSession = error instanceof ApiError && error.status === 401
       return this.publish({
         status: 'unauthenticated',
         user: null,
-        notice: expectedMissingSession
-          ? null
+        notice: isSessionExpired
+          ? previousAuthenticatedSnapshot
+            ? 'Your session has expired. Please sign in to continue.'
+            : null
           : 'We could not restore your saved session. Please sign in to continue.',
         profileUnavailable: false,
         uncertainLogout: null,
@@ -328,6 +364,10 @@ export class AuthSessionManager {
     if (revision !== this.revision) {
       throw new Error('Authentication operation was superseded.')
     }
+  }
+
+  private isSessionExpirationError(error: unknown): boolean {
+    return error instanceof ApiError && error.status === 401
   }
 
   private isAuthenticationFailure(error: unknown): boolean {

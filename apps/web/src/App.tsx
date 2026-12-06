@@ -5,7 +5,13 @@ import { useAuth } from './auth/AuthContext'
 import { LoginPage } from './auth/LoginPage'
 import { RegistrationPage } from './auth/RegistrationPage'
 import { LogoutRecovery } from './auth/LogoutRecovery'
-import { resolveAppRoute, type AppPath } from './auth/routeAccess'
+import {
+  parseAppPath,
+  resolveAppRoute,
+  type AppPath,
+} from './auth/routeAccess'
+import { OnboardingPage } from './components/profile/OnboardingPage'
+import { ProfilePage } from './components/profile/ProfilePage'
 
 function RouteLink({
   href,
@@ -313,32 +319,27 @@ function LandingPage({
 
 function App() {
   const auth = useAuth()
-  const [path, setPath] = useState<AppPath>(() => {
-    const pathname = window.location.pathname
-    return pathname === '/login' || pathname === '/register' || pathname === '/account'
-      ? pathname
-      : '/'
-  })
+  const [path, setPath] = useState<AppPath>(() =>
+    parseAppPath(window.location.pathname),
+  )
 
   useEffect(() => {
     const syncPath = () => {
-      const pathname = window.location.pathname
-      setPath(
-        pathname === '/login' || pathname === '/register' || pathname === '/account'
-          ? pathname
-          : '/',
-      )
+      setPath(parseAppPath(window.location.pathname))
     }
     window.addEventListener('popstate', syncPath)
     return () => window.removeEventListener('popstate', syncPath)
   }, [])
 
-  const navigate = (nextPath: AppPath, replace = false) => {
-    if (window.location.pathname !== nextPath) {
-      if (replace) window.history.replaceState({}, '', nextPath)
-      else window.history.pushState({}, '', nextPath)
+  const navigate = (nextPath: AppPath | string, replace = false) => {
+    const url = new URL(nextPath, window.location.origin)
+    const nextAppPath = parseAppPath(url.pathname)
+    const nextUrl = `${nextAppPath}${url.search}`
+    if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
+      if (replace) window.history.replaceState({}, '', nextUrl)
+      else window.history.pushState({}, '', nextUrl)
     }
-    setPath(nextPath)
+    setPath(nextAppPath)
   }
 
   const route = resolveAppRoute(path, auth.status)
@@ -365,6 +366,12 @@ function App() {
   }
   if (route.kind === 'login') return <LoginPage onNavigate={navigate} />
   if (route.kind === 'register') return <RegistrationPage onNavigate={navigate} />
+  if (route.kind === 'onboarding') {
+    return <OnboardingPage onNavigate={navigate} />
+  }
+  if (route.kind === 'profile') {
+    return <ProfilePage onNavigate={navigate} />
+  }
   if (route.kind === 'authenticated') {
     return <AuthenticatedHome onNavigate={navigate} />
   }
