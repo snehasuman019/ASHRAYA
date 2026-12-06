@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 from starlette.middleware.cors import CORSMiddleware
 
-from app.api.v1.endpoints import auth, users
+from app.api.v1.endpoints import auth, profiles, users
 from app.config import ALLOWED_ORIGINS
 
 app = FastAPI(
@@ -14,7 +14,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=list(ALLOWED_ORIGINS),
     allow_credentials=True,
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "POST", "PUT", "PATCH"],
     allow_headers=["Authorization", "Content-Type", "X-CSRF-Token"],
     expose_headers=["X-CSRF-Token"],
     max_age=600,
@@ -30,6 +30,11 @@ app.include_router(
     users.router,
     prefix="/api/v1/users",
     tags=["Users"],
+)
+app.include_router(
+    profiles.router,
+    prefix="/api/v1/profiles",
+    tags=["Profiles"],
 )
 
 @app.get("/")
