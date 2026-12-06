@@ -1,5 +1,43 @@
 
-function App() {
+import { useEffect, useState, type MouseEvent, type ReactNode } from 'react'
+import { AuthenticatedHome } from './auth/AuthenticatedHome'
+import { useAuth } from './auth/AuthContext'
+import { LoginPage } from './auth/LoginPage'
+import { RegistrationPage } from './auth/RegistrationPage'
+import { LogoutRecovery } from './auth/LogoutRecovery'
+import { resolveAppRoute, type AppPath } from './auth/routeAccess'
+
+function RouteLink({
+  href,
+  onNavigate,
+  className,
+  children,
+}: {
+  href: AppPath
+  onNavigate: (path: AppPath) => void
+  className: string
+  children: ReactNode
+}) {
+  const handleClick = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+      return
+    }
+    event.preventDefault()
+    onNavigate(href)
+  }
+
+  return <a href={href} onClick={handleClick} className={className}>{children}</a>
+}
+
+function LandingPage({
+  onNavigate,
+  notice,
+  onRetryRestore,
+}: {
+  onNavigate: (path: AppPath) => void
+  notice: string | null
+  onRetryRestore: () => void
+}) {
   return (
     <main className="min-h-screen bg-[#F5F1E8] text-[#172554]">
 
@@ -16,14 +54,27 @@ function App() {
         </div>
 
         <div className="flex items-center gap-3">
-          <button className="hidden sm:block px-5 py-2.5 font-semibold hover:text-teal-700">
+          <RouteLink href="/login" onNavigate={onNavigate} className="hidden sm:block px-5 py-2.5 font-semibold hover:text-teal-700">
             Log in
-          </button>
-          <button className="rounded-full bg-[#172554] px-6 py-3 text-white text-sm font-semibold hover:bg-teal-700 transition">
+          </RouteLink>
+          <RouteLink href="/register" onNavigate={onNavigate} className="rounded-full bg-[#172554] px-6 py-3 text-white text-sm font-semibold hover:bg-teal-700 transition">
             Get started
-          </button>
+          </RouteLink>
         </div>
       </nav>
+
+      {notice && (
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-6 pb-2 text-sm text-amber-900 md:px-16" role="status">
+          <span>{notice}</span>
+          <button
+            type="button"
+            onClick={onRetryRestore}
+            className="font-semibold text-[#172554] underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#14B8A6]"
+          >
+            Try again
+          </button>
+        </div>
+      )}
 
       {/* Hero */}
       <section className="px-6 md:px-16 py-16 md:py-24">
@@ -233,9 +284,9 @@ function App() {
             Find a place that fits your life and people
             who make it feel like home.
           </p>
-          <button className="mt-8 rounded-full bg-[#14B8A6] px-9 py-4 font-bold hover:bg-teal-500 transition">
+          <RouteLink href="/register" onNavigate={onNavigate} className="mt-8 inline-flex rounded-full bg-[#14B8A6] px-9 py-4 font-bold hover:bg-teal-500 transition">
             Join ASHRAYA →
-          </button>
+          </RouteLink>
         </div>
       </section>
 
@@ -258,6 +309,83 @@ function App() {
 
     </main>
   )
+}
+
+function App() {
+  const auth = useAuth()
+  const [path, setPath] = useState<AppPath>(() => {
+    const pathname = window.location.pathname
+    return pathname === '/login' || pathname === '/register' || pathname === '/account'
+      ? pathname
+      : '/'
+  })
+
+  useEffect(() => {
+    const syncPath = () => {
+      const pathname = window.location.pathname
+      setPath(
+        pathname === '/login' || pathname === '/register' || pathname === '/account'
+          ? pathname
+          : '/',
+      )
+    }
+    window.addEventListener('popstate', syncPath)
+    return () => window.removeEventListener('popstate', syncPath)
+  }, [])
+
+  const navigate = (nextPath: AppPath, replace = false) => {
+    if (window.location.pathname !== nextPath) {
+      if (replace) window.history.replaceState({}, '', nextPath)
+      else window.history.pushState({}, '', nextPath)
+    }
+    setPath(nextPath)
+  }
+
+  const route = resolveAppRoute(path, auth.status)
+  if (route.kind === 'initializing') {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-[#F5F1E8] px-6 text-[#172554]" aria-busy="true">
+        <p className="flex items-center gap-3 text-sm font-semibold" role="status">
+          <span className="h-5 w-5 animate-spin rounded-full border-2 border-[#14B8A6]/30 border-t-[#14B8A6]" aria-hidden="true" />
+          Restoring your session…
+        </p>
+      </main>
+    )
+  }
+  if (route.kind === 'redirect') {
+    return (
+      <RedirectToRoute
+        destination={route.to}
+        onRedirect={(destination) => navigate(destination, true)}
+      />
+    )
+  }
+  if (route.kind === 'logout-uncertain') {
+    return <LogoutRecovery onNavigate={navigate} />
+  }
+  if (route.kind === 'login') return <LoginPage onNavigate={navigate} />
+  if (route.kind === 'register') return <RegistrationPage onNavigate={navigate} />
+  if (route.kind === 'authenticated') {
+    return <AuthenticatedHome onNavigate={navigate} />
+  }
+  return (
+    <LandingPage
+      onNavigate={navigate}
+      notice={auth.notice}
+      onRetryRestore={() => void auth.retryRestore()}
+    />
+  )
+}
+
+function RedirectToRoute({
+  destination,
+  onRedirect,
+}: {
+  destination: AppPath
+  onRedirect: (destination: AppPath) => void
+}) {
+  useEffect(() => onRedirect(destination), [destination, onRedirect])
+  return <main className="min-h-screen bg-[#F5F1E8]" aria-busy="true" />
 }
 
 export default App
